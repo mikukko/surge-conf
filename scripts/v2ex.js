@@ -1,5 +1,10 @@
 const $ = new Env("V2EX");
 $.cookieKey = "chavy_cookie_v2ex";
+$.headerKey = "chavy_headers_v2ex";
+const V2EX_HOME_URL = "https://www.v2ex.com/";
+const V2EX_DAILY_URL = "https://www.v2ex.com/mission/daily";
+const V2EX_USER_AGENT =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 !(async () => {
   const cookieVal = $.getdata($.cookieKey);
@@ -7,16 +12,17 @@ $.cookieKey = "chavy_cookie_v2ex";
     $.msg($.name, "签到失败", "请先获取Cookie");
     return;
   }
-  await sign(cookieVal);
+  const capturedHeaders = $.getjson($.headerKey, {});
+  await sign(cookieVal, capturedHeaders);
 })()
   .catch((e) => $.logErr(e))
   .finally(() => $.done());
 
-function sign(cookieVal) {
+function sign(cookieVal, capturedHeaders) {
   return new Promise((resolve) => {
     const options = {
-      url: "https://www.v2ex.com/mission/daily",
-      headers: { Cookie: cookieVal },
+      url: V2EX_HOME_URL,
+      headers: getV2exHeaders(cookieVal, capturedHeaders),
     };
     $.get(options, (err, resp, data) => {
       try {
@@ -24,15 +30,61 @@ function sign(cookieVal) {
           $.msg($.name, "签到失败", err);
           return;
         }
-        if (data.indexOf("每日登录奖励已领取") >= 0) {
+        if (hasDailyMissionEntry(data)) {
+          const once = getOnce(data);
+          if (once) {
+            const updatedCookie = mergeSetCookie(
+              cookieVal,
+              resp && resp.headers && (resp.headers["Set-Cookie"] || resp.headers["set-cookie"])
+            );
+            $.log(`首页once: ${once}`);
+            $.log(`Cookie字段: ${getCookieNames(updatedCookie).join(",")}`);
+            signMission(updatedCookie, capturedHeaders, once, V2EX_HOME_URL).then(resolve);
+            return;
+          }
+          $.log("首页发现每日任务入口，但未找到once，回退到任务页");
+          signDailyPage(cookieVal, capturedHeaders).then(resolve);
+          return;
+        } else {
+          signDailyPage(cookieVal, capturedHeaders).then(resolve);
+          return;
+        }
+      } catch (e) {
+        $.logErr(e, resp);
+        $.msg($.name, "签到失败", "详见日志");
+      }
+      resolve();
+    });
+  });
+}
+
+function signDailyPage(cookieVal, capturedHeaders) {
+  return new Promise((resolve) => {
+    const options = {
+      url: V2EX_DAILY_URL,
+      headers: getV2exHeaders(cookieVal, capturedHeaders),
+    };
+    $.get(options, (err, resp, data) => {
+      try {
+        if (err) {
+          $.msg($.name, "签到失败", err);
+          return;
+        }
+        if (isMissionRedeemed(data)) {
           $.msg($.name, "签到跳过", "今天已经签过了");
         } else {
-          const onceMatch = data.match(
-            /<input[^>]*\/mission\/daily\/redeem\?once=(\d+)[^>]*>/
-          );
-          if (onceMatch) {
-            signMission(cookieVal, onceMatch[1]).then(resolve);
+          const once = getOnce(data);
+          if (once) {
+            const updatedCookie = mergeSetCookie(
+              cookieVal,
+              resp && resp.headers && (resp.headers["Set-Cookie"] || resp.headers["set-cookie"])
+            );
+            $.log(`任务页once: ${once}`);
+            $.log(`Cookie字段: ${getCookieNames(updatedCookie).join(",")}`);
+            signMission(updatedCookie, capturedHeaders, once, V2EX_DAILY_URL).then(resolve);
             return;
+          } else if (!hasMissionClaimButton(data)) {
+            $.msg($.name, "签到跳过", "今天已经签过了");
           } else {
             $.msg($.name, "签到失败", "未找到once参数");
           }
@@ -46,31 +98,179 @@ function sign(cookieVal) {
   });
 }
 
-function signMission(cookieVal, code) {
-  return new Promise((resolve) => {
+async function signMission(cookieVal, capturedHeaders, code, referer) {
+  try {
+    const xhrResult = await requestRedeem(cookieVal, capturedHeaders, code, "xhr", referer);
+    if (isMissionRedeemed(xhrResult.data)) {
+      $.msg($.name, "签到成功", "");
+      return;
+    }
+    if (await verifyMissionStatus(cookieVal, capturedHeaders)) {
+      $.msg($.name, "签到成功", "已通过任务页确认");
+      return;
+    }
+
+    const fallbackOnce = getOnce(xhrResult.data) || code;
+    $.log(`XHR领取未成功，尝试导航请求 once: ${fallbackOnce}`);
+    const navigateResult = await requestRedeem(
+      cookieVal,
+      capturedHeaders,
+      fallbackOnce,
+      "navigate",
+      referer
+    );
+    if (isMissionRedeemed(navigateResult.data)) {
+      $.msg($.name, "签到成功", "");
+      return;
+    }
+    if (await verifyMissionStatus(cookieVal, capturedHeaders)) {
+      $.msg($.name, "签到成功", "已通过任务页确认");
+      return;
+    }
+
+    $.msg($.name, "签到失败", "详见日志");
+    $.log(`签到失败状态码: ${navigateResult.resp && navigateResult.resp.status}`);
+    $.log(`签到失败: ${navigateResult.data}`);
+  } catch (e) {
+    $.logErr(e);
+    $.msg($.name, "签到失败", String(e));
+  }
+}
+
+function requestRedeem(cookieVal, capturedHeaders, code, mode, referer) {
+  return new Promise((resolve, reject) => {
     const options = {
       url: `https://www.v2ex.com/mission/daily/redeem?once=${code}`,
-      headers: { Cookie: cookieVal },
+      headers:
+        mode === "xhr"
+          ? getV2exXhrHeaders(cookieVal, capturedHeaders, referer)
+          : getV2exHeaders(cookieVal, capturedHeaders, referer),
     };
     $.get(options, (err, resp, data) => {
-      try {
-        if (err) {
-          $.msg($.name, "签到失败", err);
-          return;
-        }
-        if (data.indexOf("每日登录奖励已领取") >= 0) {
-          $.msg($.name, "签到成功", "");
-        } else {
-          $.msg($.name, "签到失败", "详见日志");
-          $.log(`签到失败: ${data}`);
-        }
-      } catch (e) {
-        $.logErr(e, resp);
-        $.msg($.name, "签到失败", "详见日志");
+      if (err) {
+        reject(err);
+      } else {
+        resolve({ resp, data });
       }
-      resolve();
     });
   });
+}
+
+function verifyMissionStatus(cookieVal, capturedHeaders) {
+  return new Promise((resolve) => {
+    const options = {
+      url: V2EX_DAILY_URL,
+      headers: getV2exHeaders(cookieVal, capturedHeaders),
+    };
+    $.get(options, (err, resp, data) => {
+      if (err) {
+        $.logErr(err, resp);
+        resolve(false);
+        return;
+      }
+      resolve(isMissionRedeemed(data) || !hasMissionClaimButton(data));
+    });
+  });
+}
+
+function getOnce(data) {
+  const redeemMatch = data.match(/\/mission\/daily\/redeem\?once=(\d+)/);
+  if (redeemMatch) {
+    return redeemMatch[1];
+  }
+
+  const onceMatch = data.match(/\bonce=(\d+)/);
+  return onceMatch && onceMatch[1];
+}
+
+function isMissionRedeemed(data) {
+  return (
+    data.indexOf("每日登录奖励已领取") >= 0 ||
+    /class=["'][^"']*\bfa-ok-sign\b/.test(data)
+  );
+}
+
+function hasMissionClaimButton(data) {
+  return /<input[^>]*value=["']领取/.test(data);
+}
+
+function hasDailyMissionEntry(data) {
+  return /href=["']\/mission\/daily["']/.test(data);
+}
+
+function mergeSetCookie(cookieVal, setCookie) {
+  if (!setCookie) {
+    return cookieVal;
+  }
+
+  const cookies = {};
+  cookieVal.split(";").forEach((item) => {
+    const separator = item.indexOf("=");
+    if (separator <= 0) {
+      return;
+    }
+    cookies[item.slice(0, separator).trim()] = item.slice(separator + 1).trim();
+  });
+
+  const setCookieList = Array.isArray(setCookie) ? setCookie : [setCookie];
+  setCookieList.forEach((item) => {
+    String(item)
+      .split(/,(?=[^;,]+=)/)
+      .forEach((cookie) => {
+        const pair = cookie.split(";")[0];
+        const separator = pair.indexOf("=");
+        if (separator <= 0) {
+          return;
+        }
+        cookies[pair.slice(0, separator).trim()] = pair.slice(separator + 1).trim();
+      });
+  });
+
+  return Object.keys(cookies)
+    .map((key) => `${key}=${cookies[key]}`)
+    .join("; ");
+}
+
+function getCookieNames(cookieVal) {
+  return cookieVal
+    .split(";")
+    .map((item) => item.split("=")[0].trim())
+    .filter(Boolean);
+}
+
+function getV2exHeaders(cookieVal, capturedHeaders, referer) {
+  capturedHeaders = capturedHeaders || {};
+  const headers = {
+    ...capturedHeaders,
+    Cookie: cookieVal,
+    "User-Agent": capturedHeaders["User-Agent"] || V2EX_USER_AGENT,
+    Accept:
+      capturedHeaders.Accept ||
+      "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language":
+      capturedHeaders["Accept-Language"] || "zh-CN,zh-Hans;q=0.9,en;q=0.8",
+    "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": referer ? "same-origin" : "none",
+  };
+  if (referer) {
+    headers.Referer = referer;
+    headers["Sec-Fetch-User"] = "?1";
+  }
+  return headers;
+}
+
+function getV2exXhrHeaders(cookieVal, capturedHeaders, referer) {
+  const headers = getV2exHeaders(cookieVal, capturedHeaders, referer);
+  headers.Accept = "*/*";
+  headers["X-Requested-With"] = "XMLHttpRequest";
+  headers["Sec-Fetch-Dest"] = "empty";
+  headers["Sec-Fetch-Mode"] = "cors";
+  headers["Sec-Fetch-Site"] = "same-origin";
+  delete headers["Sec-Fetch-User"];
+  delete headers["Upgrade-Insecure-Requests"];
+  return headers;
 }
 
 /***************** Env *****************/

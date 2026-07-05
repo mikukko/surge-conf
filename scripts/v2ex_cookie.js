@@ -1,5 +1,6 @@
 const $ = new Env("V2EX");
 $.cookieKey = "chavy_cookie_v2ex";
+$.headerKey = "chavy_headers_v2ex";
 
 !(async () => {
   const cookieVal =
@@ -9,60 +10,49 @@ $.cookieKey = "chavy_cookie_v2ex";
     return;
   }
 
-  // 提取 A2 Cookie 值
-  const a2Match = cookieVal.match(/A2="?([^";]+)"?/);
-  if (a2Match) {
-    const a2Value = a2Match[1];
-    // 解析 A2 格式: 2|1:0|10:xxx|2:A2|48:xxxxxx|xxxxxx
-    const parts = a2Value.split("|");
-    let authBase64 = null;
-
-    // 查找包含长度标识的部分，如 48:xxxxxx
-    for (const part of parts) {
-      const colonIndex = part.indexOf(":");
-      if (colonIndex !== -1) {
-        const length = parseInt(part.substring(0, colonIndex));
-        const value = part.substring(colonIndex + 1);
-        // 如果长度大于 32，且值为 Base64 格式，则认为是 auth 的 Base64
-        if (length > 32 && /^[A-Za-z0-9+/=]+$/.test(value)) {
-          authBase64 = value;
-          break;
-        }
-      }
-    }
-
-    // 解码 Base64 获取 auth 值
-    if (authBase64) {
-      try {
-        const authValue = atob(authBase64);
-        const newCookie = `auth=${authValue}`;
-        if ($.setdata(newCookie, $.cookieKey)) {
-          $.msg($.name, "Cookie写入成功", `auth=${authValue}`);
-        } else {
-          $.msg($.name, "Cookie写入失败", "");
-        }
-      } catch (e) {
-        $.log("Base64 解码失败:", e);
-        // 解码失败，保存原始 Cookie
-        if ($.setdata(cookieVal, $.cookieKey)) {
-          $.msg($.name, "Cookie写入成功(原始)", "");
-        }
-      }
-    } else {
-      // 没有找到 Base64 编码的 auth，保存原始 Cookie
-      if ($.setdata(cookieVal, $.cookieKey)) {
-        $.msg($.name, "Cookie写入成功(原始)", "");
-      }
-    }
+  if ($.setdata(cookieVal, $.cookieKey)) {
+    const headers = pickHeaders($request.headers);
+    $.setjson(headers, $.headerKey);
+    $.msg($.name, "Cookie写入成功", `已保存请求头: ${Object.keys(headers).join(",")}`);
   } else {
-    // 没有 A2 Cookie，保存原始 Cookie
-    if ($.setdata(cookieVal, $.cookieKey)) {
-      $.msg($.name, "Cookie写入成功(原始)", "");
-    }
+    $.msg($.name, "Cookie写入失败", "");
   }
 })()
   .catch((e) => $.logErr(e))
   .finally(() => $.done());
+
+function pickHeaders(source) {
+  const picked = {};
+  [
+    "User-Agent",
+    "Accept",
+    "Accept-Language",
+    "Sec-CH-UA",
+    "Sec-CH-UA-Mobile",
+    "Sec-CH-UA-Platform",
+    "Sec-Fetch-Dest",
+    "Sec-Fetch-Mode",
+    "Sec-Fetch-Site",
+    "Upgrade-Insecure-Requests",
+  ].forEach((name) => {
+    const value = getHeader(source, name);
+    if (value) {
+      picked[name] = value;
+    }
+  });
+  return picked;
+}
+
+function getHeader(source, name) {
+  source = source || {};
+  const lowerName = name.toLowerCase();
+  for (const key in source) {
+    if (key.toLowerCase() === lowerName) {
+      return source[key];
+    }
+  }
+  return "";
+}
 
 /***************** Env *****************/
 // prettier-ignore
