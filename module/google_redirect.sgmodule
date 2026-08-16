@@ -4,7 +4,8 @@
 #!icon=https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Google_Search.png
 #!homepage=https://github.com/mikukko/surge-conf
 #!category=Mikukko
-#!date=2026-06-27 00:00:00
+#!version=1.0.0
+#!date=2026-08-16 00:00:00
 
 [URL Rewrite]
 # .cn 中国 | .com.hk 香港 | .com.tw 台湾 | .co.jp 日本 | .co.kr 韩国 | .com.sg 新加坡

@@ -10,13 +10,23 @@ $.headerKey = "chavy_headers_v2ex";
     return;
   }
 
-  if ($.setdata(cookieVal, $.cookieKey)) {
-    const headers = pickHeaders($request.headers);
-    $.setjson(headers, $.headerKey);
-    $.msg($.name, "Cookie写入成功", `已保存请求头: ${Object.keys(headers).join(",")}`);
-  } else {
-    $.msg($.name, "Cookie写入失败", "");
+  const headers = pickHeaders($request.headers);
+  const cookieChanged = normalizeCookie(cookieVal) !== normalizeCookie($.getdata($.cookieKey));
+  const headersChanged = JSON.stringify(headers) !== JSON.stringify($.getjson($.headerKey, {}));
+
+  if (!cookieChanged && !headersChanged) {
+    $.log("Cookie 与请求头未变化，跳过写入");
+    return;
   }
+
+  const cookieSaved = !cookieChanged || $.setdata(cookieVal, $.cookieKey);
+  const headersSaved = !headersChanged || $.setjson(headers, $.headerKey);
+  if (!cookieSaved || !headersSaved) {
+    $.msg($.name, "Cookie写入失败", "");
+    return;
+  }
+
+  $.msg($.name, "Cookie写入成功", `已保存请求头: ${Object.keys(headers).join(",")}`);
 })()
   .catch((e) => $.logErr(e))
   .finally(() => $.done());
@@ -52,6 +62,15 @@ function getHeader(source, name) {
     }
   }
   return "";
+}
+
+function normalizeCookie(cookieVal) {
+  return String(cookieVal || "")
+    .split(";")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .sort()
+    .join(";");
 }
 
 /***************** Env *****************/
