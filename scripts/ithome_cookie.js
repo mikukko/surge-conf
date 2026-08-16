@@ -23,7 +23,12 @@ $.userHash = 'senku_ithome_userHash'
 
 !(async () => {
   const userHash = $request.url.match(/userHash=([^&]+)/)?.[1]
-  if (userHash&&$.setdata(userHash, $.userHash)) {
+  if (!userHash) {
+    $.subt = `获取会话: 失败! (${$.userHash})`
+  } else if (userHash === $.getdata($.userHash)) {
+    $.log("userHash 未变化，跳过写入")
+    return
+  } else if ($.setdata(userHash, $.userHash)) {
     $.subt = `获取会话: 成功! (${$.userHash})`
   } else {
     $.subt = `获取会话: 失败! (${$.userHash})`

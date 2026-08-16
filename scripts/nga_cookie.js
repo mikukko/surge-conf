@@ -20,12 +20,25 @@ $.body = "vei_nga_body";
     const body = $request.body;
     var obj = FormDataToObject(body, contentType);
     if (obj["__lib"] === "mission" && obj["__act"] === "get_default") {
-      $.setdata(cookie, $.cookie);
-      $.setdata(contentType, $.contentType);
-      $.setdata(userAgent, $.userAgent);
-      $.setdata(JSON.stringify(obj), $.body);
+      const bodyData = JSON.stringify(obj);
+      const sessionChanged =
+        !$.getdata($.contentType) ||
+        normalizeCookie(cookie) !== normalizeCookie($.getdata($.cookie)) ||
+        userAgent !== $.getdata($.userAgent) ||
+        normalizeJson(bodyData) !== normalizeJson($.getdata($.body));
 
-      $.subt = `获取会话: 成功! `;
+      if (!sessionChanged) {
+        $.log("Cookie 与请求数据未变化，跳过写入");
+        return;
+      }
+
+      const saved =
+        $.setdata(cookie, $.cookie) &&
+        $.setdata(contentType, $.contentType) &&
+        $.setdata(userAgent, $.userAgent) &&
+        $.setdata(bodyData, $.body);
+
+      $.subt = saved ? "获取会话: 成功!" : "获取会话: 失败!";
       $.msg($.name, $.subt, $.desc);
     }
   }
@@ -69,6 +82,30 @@ function FormDataToObject(form, contentType) {
     result[a.name] = a.value;
   });
   return result;
+}
+
+function normalizeCookie(cookieVal) {
+  return String(cookieVal || "")
+    .split(";")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .sort()
+    .join(";");
+}
+
+function normalizeJson(value) {
+  try {
+    const object = JSON.parse(value || "{}");
+    const normalized = {};
+    Object.keys(object)
+      .sort()
+      .forEach((key) => {
+        normalized[key] = object[key];
+      });
+    return JSON.stringify(normalized);
+  } catch {
+    return String(value || "");
+  }
 }
 
 /***************** Env *****************/
