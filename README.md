@@ -1,5 +1,7 @@
 # surge-conf
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
 Surge 配置 & 自动签到模块，支持 NGA、V2EX、IT之家 三个站点的每日自动签到。
 
 ## 签到模块
